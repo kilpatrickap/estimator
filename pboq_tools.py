@@ -1,6 +1,6 @@
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QFormLayout, 
                              QComboBox, QCheckBox, QPushButton, QDoubleSpinBox, QLineEdit, 
-                             QLabel, QScrollArea)
+                             QLabel, QScrollArea, QMessageBox)
 from PyQt6.QtCore import Qt, pyqtSignal
 import pboq_constants as const
 
@@ -93,6 +93,12 @@ class PBOQToolsPane(QWidget):
             cb.currentIndexChanged.connect(self.columnHeadersRequested)
             cb.currentIndexChanged.connect(self.update_extend_labels)
         
+        # Guard against two user roles (Ref/Desc/Qty/Unit) sharing one physical column
+        self._user_role_combos = {'ref': self.cb_ref, 'desc': self.cb_desc,
+                                  'qty': self.cb_qty, 'unit': self.cb_unit}
+        for role, cb in self._user_role_combos.items():
+            cb.currentIndexChanged.connect(lambda _idx, r=role: self._check_duplicate_mapping(r))
+        
         container_layout.addWidget(col_group)
 
         # 2. Format
@@ -122,10 +128,14 @@ class PBOQToolsPane(QWidget):
         extend_layout.setSpacing(1)
         extend_layout.setContentsMargins(2, 2, 2, 2)
         
-        self.extend_cb0 = QCheckBox("Column 0")
-        self.extend_cb1 = QCheckBox("Column 1")
-        self.extend_cb2 = QCheckBox("Column 2")
-        self.extend_cb3 = QCheckBox("Column 3")
+        # Extend criteria are role-based: each checkbox follows the column mapped to its role,
+        # so the criteria stay correct wherever Ref/Desc/Qty/Unit sit in the bill (Column 0-8).
+        self.extend_cb0 = QCheckBox("Ref/Item")
+        self.extend_cb1 = QCheckBox("Description")
+        self.extend_cb2 = QCheckBox("Quantity")
+        self.extend_cb3 = QCheckBox("Unit")
+        self._extend_role_cbs = {'ref': self.extend_cb0, 'desc': self.extend_cb1,
+                                 'qty': self.extend_cb2, 'unit': self.extend_cb3}
         
         for cb in [self.extend_cb0, self.extend_cb1, self.extend_cb2, self.extend_cb3]:
             cb.toggled.connect(self.stateChanged)
@@ -250,14 +260,16 @@ class PBOQToolsPane(QWidget):
             cb.clear()
             cb.addItem("-- Select Column --")
             
-            # Filter: only show Column 0-3 in user-visible dropdowns to avoid confusion
+            # Filter: show Column 0-8 in user-visible dropdowns (Ref, Desc, Qty, Unit), matching
+            # BOQ Setup, since Excel bills place these columns differently.
             if cb in user_combos:
+                max_idx = 8
                 filtered_cols = []
                 for col in column_names:
                     if col.startswith("Column "):
                         try:
                             col_idx = int(col.replace("Column ", ""))
-                            if col_idx <= 3:
+                            if col_idx <= max_idx:
                                 filtered_cols.append(col)
                         except: pass
                 cb.addItems(filtered_cols)
@@ -309,6 +321,7 @@ class PBOQToolsPane(QWidget):
 
         for cb in combos:
             cb.blockSignals(False)
+        self._last_valid_idx = {r: c.currentIndex() for r, c in self._user_role_combos.items()}
 
     def get_mappings(self):
         """Returns the current column mappings based on UI selections."""
@@ -353,33 +366,62 @@ class PBOQToolsPane(QWidget):
                 cb.blockSignals(True)
                 cb.setCurrentIndex(data[key] + 1)
                 cb.blockSignals(False)
+        self._last_valid_idx = {r: c.currentIndex() for r, c in self._user_role_combos.items()}
         self.update_extend_labels()
 
     def update_extend_labels(self):
-        """Updates Extend group checkbox labels based on current column mappings."""
+        """Updates Extend checkbox labels to show which column each role currently uses."""
         m = self.get_mappings()
+        names = {'ref': "Ref/Item", 'desc': "Description", 'qty': "Quantity", 'unit': "Unit"}
+        for role, cb in self._extend_role_cbs.items():
+            col = m.get(role, -1)
+            if col >= 0:
+                cb.setText(f"{names[role]} (Column {col})")
+                cb.setToolTip(f"Only extend rows where {names[role]} (Column {col}) is filled.")
+            else:
+                cb.setText(f"{names[role]} (not mapped)")
+                cb.setToolTip(f"{names[role]} is not mapped, so this criterion is ignored.")
+
+    def get_extend_columns(self):
+        """Returns the physical columns to check for Extend, from the checked roles.
+        Checked roles that are not mapped are ignored."""
+        m = self.get_mappings()
+        cols = []
+        for role, cb in self._extend_role_cbs.items():
+            col = m.get(role, -1)
+            if cb.isChecked() and col >= 0 and col not in cols:
+                cols.append(col)
+        return cols
+
+    def _check_duplicate_mapping(self, changed_role):
+        """Warns and clears the selection if a user role is mapped to a column already in use."""
+        m = self.get_mappings()
+        col = m.get(changed_role, -1)
+        if col < 0: return
+        names = {'ref': "Ref/Item", 'desc': "Description", 'qty': "Quantity", 'unit': "Unit",
+                 'bill_rate': "Bill Rate", 'bill_amount': "Bill Amount"}
+        clash = next((r for r, c in m.items() if r != changed_role and c == col), None)
+        cb = self._user_role_combos[changed_role]
+        last_valid = getattr(self, '_last_valid_idx', {})
+        if clash is None:
+            last_valid[changed_role] = cb.currentIndex()
+            self._last_valid_idx = last_valid
+            return
         
-        # Priority: map physical column index to its assigned logical role name
-        roles = {
-            m['ref']: "Ref/Item",
-            m['desc']: "Description",
-            m['qty']: "Quantity",
-            m['unit']: "Unit"
-        }
-        
-        self.extend_cb0.setText(roles.get(0, "Column 0"))
-        self.extend_cb1.setText(roles.get(1, "Column 1"))
-        self.extend_cb2.setText(roles.get(2, "Column 2"))
-        self.extend_cb3.setText(roles.get(3, "Column 3"))
+        prev_idx = last_valid.get(changed_role, 0)
+        prev_text = cb.itemText(prev_idx) if prev_idx > 0 else "-- Select Column --"
+        QMessageBox.warning(self, "Duplicate Column Mapping",
+                            f"Column {col} is already mapped to {names.get(clash, clash)}.\n\n"
+                            f"Each column can only have one role. {names[changed_role]} has been "
+                            f"set back to '{prev_text}' - please choose a different column.")
+        # Restore the previous selection; this re-emits the signals so headers/state refresh
+        cb.setCurrentIndex(prev_idx)
 
     def get_tools_state(self):
         """Returns the full state of all tools for persistence."""
         return {
             'mappings': self.get_mappings(),
-            'extend_cb0': self.extend_cb0.isChecked(),
-            'extend_cb1': self.extend_cb1.isChecked(),
-            'extend_cb2': self.extend_cb2.isChecked(),
-            'extend_cb3': self.extend_cb3.isChecked(),
+            'extend_roles': {role: cb.isChecked() for role, cb in self._extend_role_cbs.items()},
             'dummy_rate': self.dummy_rate_spin.value(),
             'collect_kw': self.collect_search_bar.text(),
             'collect_desc': self.collect_desc_cb.isChecked(),
@@ -396,10 +438,16 @@ class PBOQToolsPane(QWidget):
         # Block signals to avoid redundant saves while loading
         self.blockSignals(True)
         try:
-            if 'extend_cb0' in state: self.extend_cb0.setChecked(state['extend_cb0'])
-            if 'extend_cb1' in state: self.extend_cb1.setChecked(state['extend_cb1'])
-            if 'extend_cb2' in state: self.extend_cb2.setChecked(state['extend_cb2'])
-            if 'extend_cb3' in state: self.extend_cb3.setChecked(state['extend_cb3'])
+            if 'extend_roles' in state:
+                for role, cb in self._extend_role_cbs.items():
+                    cb.setChecked(bool(state['extend_roles'].get(role, False)))
+            elif any(f'extend_cb{i}' in state for i in range(4)):
+                # Legacy state: checkboxes referred to physical Column 0-3. Translate to roles
+                # by checking each role whose mapped column was ticked, preserving behaviour.
+                m = self.get_mappings()
+                for role, cb in self._extend_role_cbs.items():
+                    col = m.get(role, -1)
+                    cb.setChecked(0 <= col <= 3 and bool(state.get(f'extend_cb{col}', False)))
             if 'dummy_rate' in state: self.dummy_rate_spin.setValue(state['dummy_rate'])
             if 'collect_kw' in state: self.collect_search_bar.setText(state['collect_kw'])
             if 'collect_desc' in state: self.collect_desc_cb.setChecked(state['collect_desc'])

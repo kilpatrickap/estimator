@@ -1701,11 +1701,7 @@ class PBOQDialog(QDialog):
 
         # Mirror the 'Extend' tool's criteria selection and dummy rate value
         dummy_rate = self.tools_pane.dummy_rate_spin.value()
-        checked_cols = []
-        if self.tools_pane.extend_cb0.isChecked(): checked_cols.append(0)
-        if self.tools_pane.extend_cb1.isChecked(): checked_cols.append(1)
-        if self.tools_pane.extend_cb2.isChecked(): checked_cols.append(2)
-        if self.tools_pane.extend_cb3.isChecked(): checked_cols.append(3)
+        checked_cols = self.tools_pane.get_extend_columns()  # role-based (mapped columns)
 
         for i in range(self.tabs.count()):
             t = self.tabs.widget(i)
@@ -1939,9 +1935,9 @@ class PBOQDialog(QDialog):
         # Determine the rightmost boundary for user-configurable columns (Column 0-3) to keep
         # unmapped internal columns hidden. Named columns (Bill Rate, GrossRate, etc.) are auto-detected
         # by name and shown via their mapped role, so they don't need to expand the boundary.
-        user_roles = ['ref', 'desc', 'qty', 'unit']
-        max_user_idx = max([m.get(r, -1) for r in user_roles] + [-1])
-        boundary = max(max_user_idx, 3) # Show up to Column 0-3 for initial mapping
+        # Fixed at Column 3: a mapped Unit beyond it (e.g. Column 6) is still shown via its role,
+        # without un-hiding the unmapped columns in between (e.g. Column 4/5).
+        boundary = 3 # Show up to Column 0-3 for initial mapping
 
         map_inv = {v: k for k, v in m.items() if v >= 0}
         
@@ -2156,11 +2152,7 @@ class PBOQDialog(QDialog):
         
         rate_updates, amt_updates = [], []
         
-        checked_cols = []
-        if self.tools_pane.extend_cb0.isChecked(): checked_cols.append(0)
-        if self.tools_pane.extend_cb1.isChecked(): checked_cols.append(1)
-        if self.tools_pane.extend_cb2.isChecked(): checked_cols.append(2)
-        if self.tools_pane.extend_cb3.isChecked(): checked_cols.append(3)
+        checked_cols = self.tools_pane.get_extend_columns()  # role-based (mapped columns)
 
         for i in range(self.tabs.count()):
             table = self.tabs.widget(i)
