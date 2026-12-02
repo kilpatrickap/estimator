@@ -41,10 +41,16 @@ def test_ingest_project_domains(project_dir):
 
     # Verify PBOQ summary counts
     pboq = domains["pboq_summary"]
+    # The fixture is the user's last opened project, which may not be priced yet
+    # (e.g. only dummy Extend rates). Check internal consistency rather than requiring priced data.
     assert pboq["total_items_count"] > 0
-    assert pboq["priced_items_count"] > 0
-    assert pboq["total_priced_value"] > 0
+    assert 0 <= pboq["priced_items_count"] <= pboq["total_items_count"]
     assert "pricing_completeness_percent" in pboq
+    if pboq["priced_items_count"] > 0:
+        assert pboq["total_priced_value"] > 0
+    else:
+        assert pboq["total_priced_value"] == 0
+        assert pboq["pricing_completeness_percent"] == 0
 
 
 def test_wbs_parsing(project_dir):
