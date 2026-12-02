@@ -1935,9 +1935,12 @@ class PBOQDialog(QDialog):
         # Determine the rightmost boundary for user-configurable columns (Column 0-3) to keep
         # unmapped internal columns hidden. Named columns (Bill Rate, GrossRate, etc.) are auto-detected
         # by name and shown via their mapped role, so they don't need to expand the boundary.
-        # Fixed at Column 3: a mapped Unit beyond it (e.g. Column 6) is still shown via its role,
-        # without un-hiding the unmapped columns in between (e.g. Column 4/5).
-        boundary = 3 # Show up to Column 0-3 for initial mapping
+        # Unmapped data columns are only shown while NO user role (Ref/Desc/Qty/Unit) is mapped,
+        # so the user can see the raw Column 0-8 data to choose a mapping. Once anything is mapped,
+        # unmapped columns are hidden (mapped columns are always shown via their role).
+        user_roles = ['ref', 'desc', 'qty', 'unit']
+        any_user_mapped = any(m.get(r, -1) >= 0 for r in user_roles)
+        boundary = -1 if any_user_mapped else 8
 
         map_inv = {v: k for k, v in m.items() if v >= 0}
         
